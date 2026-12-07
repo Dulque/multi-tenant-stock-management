@@ -278,3 +278,54 @@ class TestAuthAndRBAC:
         assert r2.status_code == 400
         assert r3.status_code == 429
         assert r3.json()["error"]["code"] == "rate_limit_exceeded"
+
+    def test_tampered_jwt_forged_claims_and_access_as_refresh_rejected(
+        self, api_client, alpha_users
+    ):
+        refresh = RefreshToken.for_user(alpha_users["staff"])
+        access_str = str(refresh.access_token)
+
+        # Tampered JWT signature
+        header, payload, sig = access_str.split(".")
+        tampered = f"{header}.{payload}.invalidsignature"
+        api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {tampered}")
+        assert api_client.get("/api/v1/products/").status_code == 401
+
+        # Access token passed as refresh token
+        api_client.credentials()
+        resp = api_client.post(
+            "/api/v1/auth/token/refresh/",
+            {"refresh": access_str},
+            format="json",
+        )
+        assert resp.status_code == 401
+
+    def test_invalid_invite_token_and_manager_cannot_deactivate_admin(
+        self, api_client, make_auth_client, alpha_users
+    ):
+        # Random unknown invite token
+        bad_inv = api_client.post(
+            "/api/v1/auth/invites/accept/",
+            {"token": "non-existent-random-token", "full_name": "X", "password": "StrongPassword123!"},
+            format="json",
+        )
+        assert bad_inv.status_code == 400
+
+        # Manager cannot deactivate Admin or inject invite role
+        mgr_client = make_auth_client(alpha_users["manager"])
+        assert (
+            mgr_client.patch(
+                f"/api/v1/users/{alpha_users['admin'].id}/",
+                {"is_active": False},
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert (
+            mgr_client.post(
+                "/api/v1/users/invite/",
+                {"email": "hacker@alpha.test", "role": "ADMIN"},
+                format="json",
+            ).status_code
+            == 403
+        )

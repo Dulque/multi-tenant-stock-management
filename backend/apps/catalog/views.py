@@ -1,8 +1,11 @@
+import csv
 from decimal import Decimal
 
 import django_filters
 from django.db.models import BooleanField, Case, DecimalField, F, Sum, Value, When
 from django.db.models.functions import Coalesce
+from django.http import HttpResponse
+from drf_spectacular.utils import OpenApiTypes, extend_schema
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -49,6 +52,46 @@ class ProductViewSet(TenantScopedViewSetMixin, viewsets.ModelViewSet):
                 output_field=BooleanField(),
             )
         )
+
+    @extend_schema(responses={200: OpenApiTypes.BINARY})
+    @action(detail=False, methods=["get"], url_path="export-csv")
+    def export_csv(self, request):
+        qs = self.filter_queryset(self.get_queryset())
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="products_stock.csv"'
+        writer = csv.writer(response)
+        writer.writerow(
+            [
+                "SKU",
+                "Name",
+                "Category",
+                "Unit",
+                "Cost Price",
+                "Selling Price",
+                "Total Stock",
+                "Reorder Level",
+                "Low Stock",
+                "Barcode",
+                "Active",
+            ]
+        )
+        for p in qs:
+            writer.writerow(
+                [
+                    p.sku,
+                    p.name,
+                    p.category,
+                    p.unit_of_measure,
+                    f"{p.cost_price:.2f}",
+                    f"{p.selling_price:.2f}",
+                    f"{p.total_stock:.4f}",
+                    f"{p.reorder_level:.4f}",
+                    "Yes" if p.is_low_stock else "No",
+                    p.barcode,
+                    "Yes" if p.is_active else "No",
+                ]
+            )
+        return response
 
 
 class WarehouseFilter(django_filters.FilterSet):

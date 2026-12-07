@@ -28,10 +28,26 @@ class TestAPIStandardsAndAudit:
         assert res.status_code == 200
         assert len(res.json()["results"]) == 2
 
+        # Huge page_size is capped cleanly (not 500 or unbounded) and invalid ordering does not 500
+        big_page = client.get("/api/v1/products/?page_size=1000000&ordering=nonexistent_field")
+        assert big_page.status_code == 200
+        assert len(big_page.json()["results"]) <= 100
+
         bad_uuid = client.get("/api/v1/products/not-a-uuid/")
         assert bad_uuid.status_code == 404
         assert "error" in bad_uuid.json()
         assert bad_uuid.json()["error"]["code"] == "not_found"
+
+    def test_products_csv_export_is_tenant_scoped(
+        self, make_auth_client, alpha_users, alpha_catalog, beta_catalog
+    ):
+        client = make_auth_client(alpha_users["admin"])
+        resp = client.get("/api/v1/products/export-csv/")
+        assert resp.status_code == 200
+        assert resp["Content-Type"] == "text/csv"
+        body = resp.content.decode("utf-8")
+        assert "Alpha Widget" in body
+        assert "Beta Secret Widget" not in body
 
     def test_openapi_schema_and_docs_available(self, api_client):
         schema = api_client.get("/api/schema/")

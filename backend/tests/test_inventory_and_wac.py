@@ -340,6 +340,179 @@ class TestInventoryLedgerAndWAC:
                 unit_cost=Decimal("5.00"),
             )
 
+    def test_movement_shape_validation_and_inactive_warehouse(
+        self, make_auth_client, alpha_users, alpha_catalog
+    ):
+        client = make_auth_client(alpha_users["manager"])
+        prod_id = str(alpha_catalog["product"].id)
+        wh1_id = str(alpha_catalog["wh1"].id)
+        wh2_id = str(alpha_catalog["wh2"].id)
+
+        # Zero / negative quantity rejected
+        assert (
+            client.post(
+                "/api/v1/stock-movements/",
+                {
+                    "movement_type": "PURCHASE_IN",
+                    "product": prod_id,
+                    "to_warehouse": wh1_id,
+                    "quantity": "0",
+                    "unit_cost": "10.00",
+                },
+                format="json",
+            ).status_code
+            == 400
+        )
+
+        # PURCHASE_IN with from_warehouse populated or missing unit_cost rejected
+        assert (
+            client.post(
+                "/api/v1/stock-movements/",
+                {
+                    "movement_type": "PURCHASE_IN",
+                    "product": prod_id,
+                    "from_warehouse": wh2_id,
+                    "to_warehouse": wh1_id,
+                    "quantity": "5",
+                    "unit_cost": "10.00",
+                },
+                format="json",
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/v1/stock-movements/",
+                {
+                    "movement_type": "PURCHASE_IN",
+                    "product": prod_id,
+                    "to_warehouse": wh1_id,
+                    "quantity": "5",
+                },
+                format="json",
+            ).status_code
+            == 400
+        )
+
+        # SALE_OUT with to_warehouse set rejected
+        assert (
+            client.post(
+                "/api/v1/stock-movements/",
+                {
+                    "movement_type": "SALE_OUT",
+                    "product": prod_id,
+                    "from_warehouse": wh1_id,
+                    "to_warehouse": wh2_id,
+                    "quantity": "1",
+                },
+                format="json",
+            ).status_code
+            == 400
+        )
+
+        # Inactive warehouse rejected
+        alpha_catalog["wh1"].is_active = False
+        alpha_catalog["wh1"].save()
+        assert (
+            client.post(
+                "/api/v1/stock-movements/",
+                {
+                    "movement_type": "PURCHASE_IN",
+                    "product": prod_id,
+                    "to_warehouse": wh1_id,
+                    "quantity": "5",
+                    "unit_cost": "10.00",
+                },
+                format="json",
+            ).status_code
+            == 400
+        )
+
+    def test_wac_reset_from_zero_transfer_blending_and_negative_to_zero_safe(
+        self, alpha_users, alpha_catalog, tenant_a
+    ):
+        p = alpha_catalog["product"]
+        wh1 = alpha_catalog["wh1"]
+        wh2 = alpha_catalog["wh2"]
+        mtype = StockMovement.MovementType
+
+        # Buy 5 @ $10 into wh1, sell all 5 -> stock 0, then buy 10 @ $30 -> WAC resets cleanly to $30
+        record_stock_movement(
+            tenant=tenant_a,
+            user=alpha_users["manager"],
+            movement_type=mtype.PURCHASE_IN,
+            product=p,
+            to_warehouse=wh1,
+            quantity=Decimal("5"),
+            unit_cost=Decimal("10.00"),
+        )
+        record_stock_movement(
+            tenant=tenant_a,
+            user=alpha_users["manager"],
+            movement_type=mtype.SALE_OUT,
+            product=p,
+            from_warehouse=wh1,
+            quantity=Decimal("5"),
+        )
+        record_stock_movement(
+            tenant=tenant_a,
+            user=alpha_users["manager"],
+            movement_type=mtype.PURCHASE_IN,
+            product=p,
+            to_warehouse=wh1,
+            quantity=Decimal("10"),
+            unit_cost=Decimal("30.00"),
+        )
+        lvl1 = StockLevel.objects.get(product=p, warehouse=wh1)
+        assert lvl1.average_cost == Decimal("30.0000")
+
+        # Buy 5 @ $10 into wh2, then transfer 5 from wh1 ($30) to wh2 -> wh2 has 10 @ $20.00
+        record_stock_movement(
+            tenant=tenant_a,
+            user=alpha_users["manager"],
+            movement_type=mtype.PURCHASE_IN,
+            product=p,
+            to_warehouse=wh2,
+            quantity=Decimal("5"),
+            unit_cost=Decimal("10.00"),
+        )
+        record_stock_movement(
+            tenant=tenant_a,
+            user=alpha_users["manager"],
+            movement_type=mtype.TRANSFER,
+            product=p,
+            from_warehouse=wh1,
+            to_warehouse=wh2,
+            quantity=Decimal("5"),
+        )
+        lvl2 = StockLevel.objects.get(product=p, warehouse=wh2)
+        assert lvl2.quantity == Decimal("10.0000")
+        assert lvl2.average_cost == Decimal("20.0000")
+
+        # Negative to exact zero without ZeroDivisionError
+        tenant_a.allow_negative_stock = True
+        tenant_a.save()
+        record_stock_movement(
+            tenant=tenant_a,
+            user=alpha_users["manager"],
+            movement_type=mtype.SALE_OUT,
+            product=p,
+            from_warehouse=wh1,
+            quantity=Decimal("10"),  # wh1 goes from 5 -> -5
+        )
+        record_stock_movement(
+            tenant=tenant_a,
+            user=alpha_users["manager"],
+            movement_type=mtype.PURCHASE_IN,
+            product=p,
+            to_warehouse=wh1,
+            quantity=Decimal("5"),  # -5 + 5 = 0 exact
+            unit_cost=Decimal("40.00"),
+        )
+        lvl1.refresh_from_db()
+        assert lvl1.quantity == Decimal("0.0000")
+        assert lvl1.total_value == Decimal("0.00")
+
 
 @pytest.mark.django_db(transaction=True)
 class TestConcurrencySafety:
