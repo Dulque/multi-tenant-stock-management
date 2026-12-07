@@ -1,0 +1,15 @@
+Django==5.2.17
+djangorestframework==3.18.1
+djangorestframework-simplejwt==5.5.1
+django-filter==26.2
+django-cors-headers==4.9.0
+drf-spectacular==0.30.0
+psycopg2-binary==2.9.10
+python-dotenv==1.1.0
+gunicorn==23.0.0
+
+# Testing & Linting
+pytest==9.1.1
+pytest-django==4.14.0
+ruff==0.11.2
+black==25.1.0
