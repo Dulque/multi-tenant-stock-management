@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Pencil, Plus, Search } from "lucide-react";
-import { apiFetch, ApiError } from "@/lib/api";
+import { Download, Pencil, Plus, Search } from "lucide-react";
+import { apiFetch, ApiError, getTokens } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { PaginatedResponse, Product } from "@/lib/types";
 import { EmptyState, ErrorAlert, LoadingState } from "@/components/StateViews";
@@ -29,6 +29,7 @@ export default function ProductsPage() {
   const [search, setSearch] = useState("");
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [activeFilter, setActiveFilter] = useState<string>("");
+  const [ordering, setOrdering] = useState<string>("name");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,7 +42,7 @@ export default function ProductsPage() {
   const loadProducts = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const params = new URLSearchParams({ page: String(page) });
+    const params = new URLSearchParams({ page: String(page), ordering });
     if (search.trim()) params.set("search", search.trim());
     if (lowStockOnly) params.set("is_low_stock", "true");
     if (activeFilter !== "") params.set("is_active", activeFilter);
@@ -54,7 +55,26 @@ export default function ProductsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, lowStockOnly, activeFilter]);
+  }, [page, search, lowStockOnly, activeFilter, ordering]);
+
+  const handleExportCsv = async () => {
+    const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+    const { access } = getTokens();
+    const res = await fetch(`${base}/products/export-csv/`, {
+      headers: access ? { Authorization: `Bearer ${access}` } : {},
+    });
+    if (!res.ok) {
+      setError("Failed to export products CSV.");
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "products_stock.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     loadProducts();
@@ -118,15 +138,24 @@ export default function ProductsPage() {
           <h1 className="text-2xl font-bold text-slate-900">Products</h1>
           <p className="text-sm text-slate-500">Manage SKUs, pricing, and reorder thresholds.</p>
         </div>
-        {canEdit && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={openCreate}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Plus className="h-4 w-4" />
-            New Product
+            <Download className="h-4 w-4" />
+            Export CSV
           </button>
-        )}
+          {canEdit && (
+            <button
+              onClick={openCreate}
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+            >
+              <Plus className="h-4 w-4" />
+              New Product
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-4">
@@ -154,6 +183,20 @@ export default function ProductsPage() {
           <option value="">All statuses</option>
           <option value="true">Active only</option>
           <option value="false">Inactive only</option>
+        </select>
+        <select
+          value={ordering}
+          onChange={(e) => {
+            setPage(1);
+            setOrdering(e.target.value);
+          }}
+          className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        >
+          <option value="name">Sort: Name (A–Z)</option>
+          <option value="sku">Sort: SKU</option>
+          <option value="-total_stock">Sort: Highest Stock</option>
+          <option value="total_stock">Sort: Lowest Stock</option>
+          <option value="-selling_price">Sort: Highest Price</option>
         </select>
         <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
           <input

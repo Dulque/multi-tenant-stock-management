@@ -22,6 +22,10 @@ export default function MovementsPage() {
     : ["PURCHASE_IN", "SALE_OUT", "RETURN"];
 
   const [movements, setMovements] = useState<StockMovement[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [barcodeInput, setBarcodeInput] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -47,8 +51,9 @@ export default function MovementsPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const params = new URLSearchParams({ page_size: "50" });
+    const params = new URLSearchParams({ page: String(page), page_size: "20" });
     if (typeFilter) params.set("movement_type", typeFilter);
+    if (search.trim()) params.set("search", search.trim());
     try {
       const [movRes, prodRes, whRes, supRes] = await Promise.all([
         apiFetch<PaginatedResponse<StockMovement>>(`/stock-movements/?${params.toString()}`),
@@ -57,6 +62,7 @@ export default function MovementsPage() {
         apiFetch<PaginatedResponse<Supplier>>("/suppliers/?is_active=true&page_size=100"),
       ]);
       setMovements(movRes.results);
+      setTotalCount(movRes.count);
       setProducts(prodRes.results);
       setWarehouses(whRes.results);
       setSuppliers(supRes.results);
@@ -65,7 +71,7 @@ export default function MovementsPage() {
     } finally {
       setLoading(false);
     }
-  }, [typeFilter]);
+  }, [typeFilter, page, search]);
 
   useEffect(() => {
     loadData();
@@ -122,6 +128,7 @@ export default function MovementsPage() {
       setUnitCost("");
       setReferenceNumber("");
       setNote("");
+      setBarcodeInput("");
       setSubmitSuccess(`${movementType} recorded successfully.`);
       await loadData();
     } catch (err) {
@@ -185,6 +192,30 @@ export default function MovementsPage() {
                 </select>
               </div>
             )}
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Scan Barcode / SKU
+              </label>
+              <input
+                type="text"
+                value={barcodeInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBarcodeInput(val);
+                  const normalized = val.trim().toLowerCase();
+                  if (!normalized) return;
+                  const match = products.find(
+                    (p) =>
+                      p.barcode.toLowerCase() === normalized ||
+                      p.sku.toLowerCase() === normalized
+                  );
+                  if (match) setProductId(match.id);
+                }}
+                placeholder="Scan barcode or type SKU..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Product</label>
@@ -333,18 +364,33 @@ export default function MovementsPage() {
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <h2 className="text-base font-semibold text-slate-900">Movement History</h2>
-          <select
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
-          >
-            <option value="">All movement types</option>
-            <option value="PURCHASE_IN">PURCHASE_IN</option>
-            <option value="SALE_OUT">SALE_OUT</option>
-            <option value="TRANSFER">TRANSFER</option>
-            <option value="ADJUSTMENT">ADJUSTMENT</option>
-            <option value="RETURN">RETURN</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setPage(1);
+                setSearch(e.target.value);
+              }}
+              placeholder="Search ref, SKU, product..."
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+            />
+            <select
+              value={typeFilter}
+              onChange={(e) => {
+                setPage(1);
+                setTypeFilter(e.target.value);
+              }}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+            >
+              <option value="">All movement types</option>
+              <option value="PURCHASE_IN">PURCHASE_IN</option>
+              <option value="SALE_OUT">SALE_OUT</option>
+              <option value="TRANSFER">TRANSFER</option>
+              <option value="ADJUSTMENT">ADJUSTMENT</option>
+              <option value="RETURN">RETURN</option>
+            </select>
+          </div>
         </div>
 
         <ErrorAlert message={error} />
@@ -404,6 +450,29 @@ export default function MovementsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {!loading && totalCount > 0 && (
+          <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
+            <span>
+              Page {page} of {Math.max(1, Math.ceil(totalCount / 20))} ({totalCount} total)
+            </span>
+            <div className="flex gap-2">
+              <button
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+                className="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                disabled={page >= Math.ceil(totalCount / 20)}
+                onClick={() => setPage((p) => p + 1)}
+                className="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
           </div>
         )}
       </div>

@@ -4,14 +4,16 @@ import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type {
+  AuditLog,
   LowStockItem,
+  PaginatedResponse,
   StockMovement,
   ValuationItem,
   WarehouseSummaryItem,
 } from "@/lib/types";
 import { EmptyState, ErrorAlert, LoadingState } from "@/components/StateViews";
 
-type Tab = "low-stock" | "valuation" | "warehouse-summary" | "movements";
+type Tab = "low-stock" | "valuation" | "warehouse-summary" | "movements" | "audit";
 
 export default function ReportsPage() {
   const { user } = useAuth();
@@ -28,6 +30,7 @@ export default function ReportsPage() {
   });
   const [warehouseSummary, setWarehouseSummary] = useState<WarehouseSummaryItem[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [movementType, setMovementType] = useState("");
@@ -42,16 +45,18 @@ export default function ReportsPage() {
       if (endDate) movParams.set("end_date", endDate);
       if (movementType) movParams.set("movement_type", movementType);
 
-      const [lowRes, valRes, whRes, movRes] = await Promise.all([
+      const [lowRes, valRes, whRes, movRes, auditRes] = await Promise.all([
         apiFetch<{ results: LowStockItem[] }>("/reports/low-stock/"),
         apiFetch<{ total_inventory_value: string; results: ValuationItem[] }>("/reports/valuation/"),
         apiFetch<{ results: WarehouseSummaryItem[] }>("/reports/stock-summary/"),
         apiFetch<{ results: StockMovement[] }>(`/reports/movements/?${movParams.toString()}`),
+        apiFetch<PaginatedResponse<AuditLog>>("/audit-logs/?page_size=50"),
       ]);
       setLowStock(lowRes.results);
       setValuation({ total: valRes.total_inventory_value, items: valRes.results });
       setWarehouseSummary(whRes.results);
       setMovements(movRes.results);
+      setAuditLogs(auditRes.results);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load reports.");
     } finally {
@@ -72,6 +77,7 @@ export default function ReportsPage() {
     { key: "valuation", label: `Valuation ($${valuation.total})` },
     { key: "warehouse-summary", label: "Warehouse Summary" },
     { key: "movements", label: "Movement History" },
+    { key: "audit", label: `Audit Log (${auditLogs.length})` },
   ];
 
   return (
@@ -208,7 +214,7 @@ export default function ReportsPage() {
             </div>
           ))}
         </div>
-      ) : (
+      ) : tab === "movements" ? (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white p-4">
             <input
@@ -268,6 +274,41 @@ export default function ReportsPage() {
               </div>
             </div>
           )}
+        </div>
+      ) : auditLogs.length === 0 ? (
+        <EmptyState title="No audit log entries yet" />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Action</th>
+                  <th className="px-4 py-3">Actor</th>
+                  <th className="px-4 py-3">Target</th>
+                  <th className="px-4 py-3">Details</th>
+                  <th className="px-4 py-3">Timestamp</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {auditLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-50">
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-indigo-700">
+                      {log.action}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-700">{log.actor_email || "System"}</td>
+                    <td className="px-4 py-3 text-xs text-slate-600">{log.target_type}</td>
+                    <td className="max-w-md truncate px-4 py-3 font-mono text-xs text-slate-500">
+                      {JSON.stringify(log.metadata)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">
+                      {new Date(log.created_at).toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

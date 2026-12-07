@@ -171,3 +171,15 @@ export interface WarehouseSummaryItem {
   total_units: string;
   total_value: string;
 }
+
+export interface AuditLog {
+  id: string;
+  actor: string | null;
+  actor_email: string;
+  actor_name: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
